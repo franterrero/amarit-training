@@ -85,7 +85,8 @@ button.mod:hover{border-color:var(--navy)}
 /* module */
 .back{background:none;border:0;color:var(--navy);font-weight:600;padding:0;margin-bottom:14px}
 .vid{position:relative;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden;margin:16px auto;width:min(100%,calc((100vh - 300px)*16/9));min-width:min(100%,560px)}
-.vid > div,.vid iframe{position:absolute;inset:0;width:100%;height:100%}
+.vid > div,.vid iframe,.vid video{position:absolute;inset:0;width:100%;height:100%}
+.vid video{background:#000;object-fit:contain}
 .vid:fullscreen{border-radius:0}
 .vtools{display:flex;justify-content:flex-end;margin:-6px 0 6px}
 .vtools button{background:none;border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;color:var(--navy)}
@@ -261,7 +262,7 @@ function stopVideo(){ clearInterval(tick); tick = null; try { player && player.d
 function goFull(){
   const el = document.getElementById('vbox'); if (!el) return;
   const f = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (f) f.call(el); else { const i = el.querySelector('iframe'); i && i.webkitEnterFullscreen && i.webkitEnterFullscreen(); }
+  if (f) f.call(el); else { const i = el.querySelector('iframe,video'); i && i.webkitEnterFullscreen && i.webkitEnterFullscreen(); }
 }
 
 async function openModule(num) {
@@ -291,12 +292,28 @@ async function openModule(num) {
   const sq = document.getElementById('sq'); if (sq) sq.onclick = () => startQuiz(num);
   document.getElementById('fsb').onclick = goFull;
 
-  await loadYT();
   let started = false, last = -1, reported = false;
-  player = new YT.Player('yt', { videoId: m.video, playerVars: { rel: 0, playsinline: 1, fs: 1, iv_load_policy: 3, origin: location.origin },
-    events: { onStateChange: e => {
-      if (e.data === YT.PlayerState.PLAYING && !started && needVideo) { started = true; api('videoStart', { module: num }).catch(()=>{}); }
-    }}});
+  const PLAYING = 1;
+  if (/\.mp4(\?|$)/i.test(m.video)) {
+    // Video alojado en el propio portal (MP4): mismo control de visualización que YouTube
+    const v = document.createElement('video');
+    v.src = m.video; v.controls = true; v.playsInline = true; v.preload = 'metadata';
+    v.setAttribute('controlsList', 'nodownload noplaybackrate'); v.disablePictureInPicture = true;
+    v.oncontextmenu = e => e.preventDefault();
+    if (/\.mp4$/i.test(m.video)) { const tr = document.createElement('track'); tr.kind = 'subtitles'; tr.srclang = 'es'; tr.label = 'Español'; tr.src = m.video.replace(/\.mp4$/i, '.vtt'); v.appendChild(tr); }
+    document.getElementById('yt').replaceWith(v);
+    v.addEventListener('ratechange', () => { if (v.playbackRate > 1) v.playbackRate = 1; });
+    v.addEventListener('play', () => { if (!started && needVideo) { started = true; api('videoStart', { module: num }).catch(()=>{}); } });
+    player = { getPlayerState: () => (!v.paused && !v.ended ? PLAYING : 2), getCurrentTime: () => v.currentTime,
+               getDuration: () => (isFinite(v.duration) ? v.duration : 0), destroy: () => { v.pause(); v.removeAttribute('src'); v.load(); } };
+    v.addEventListener('loadedmetadata', () => { try { show && show(); } catch(e){} });
+  } else {
+    await loadYT();
+    player = new YT.Player('yt', { videoId: m.video, playerVars: { rel: 0, playsinline: 1, fs: 1, iv_load_policy: 3, origin: location.origin },
+      events: { onStateChange: e => {
+        if (e.data === YT.PlayerState.PLAYING && !started && needVideo) { started = true; api('videoStart', { module: num }).catch(()=>{}); }
+      }}});
+  }
   if (!needVideo) return;
   const show = () => {
     const d = player.getDuration ? player.getDuration() : 0; if (!d) return;
@@ -306,7 +323,7 @@ async function openModule(num) {
     return { d, pct };
   };
   tick = setInterval(async () => {
-    if (!player || !player.getPlayerState || player.getPlayerState() !== YT.PlayerState.PLAYING) return;
+    if (!player || !player.getPlayerState || player.getPlayerState() !== PLAYING) return;
     const t = Math.floor(player.getCurrentTime());
     if (last >= 0 && t >= last && t - last <= 2) { for (let i = last; i <= t; i++) seen.add(i); }
     last = t;
